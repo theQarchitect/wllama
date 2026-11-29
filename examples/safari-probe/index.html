@@ -1,0 +1,73 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wllama Safari probe</title>
+<style>body{font:13px ui-monospace,monospace;margin:12px}pre{white-space:pre-wrap;word-break:break-word}</style>
+</head>
+<body>
+<h3>wllama probe</h3>
+<p>?lib=stock &amp;model=FILE.gguf &amp;gpu=999 &amp;ctx=4096 &amp;compat=auto|0 &amp;run=ID</p>
+<pre id="out"></pre>
+<script type="module">
+// Loads one GGUF from /models/, runs a short chat, and posts every step to /log (see server.mjs).
+const q = new URLSearchParams(location.search);
+// lib=stock: the published @wllama/wllama build (copied to /stock/esm), as a control
+const STOCK = q.get("lib") === "stock";
+// forceCompat=1: hide JSPI, as wllama's own compat tests do, so this browser takes the compat build (what iOS does: no relaxed SIMD)
+if (q.get("forceCompat") === "1") delete WebAssembly.Suspending;
+const { Wllama } = await import(STOCK ? "/stock/esm/index.js" : "/esm/index.js");
+const RUN = q.get("run") || String(Date.now());
+const out = document.getElementById("out");
+const t0 = performance.now();
+const post = (kind, data) => {
+  const line = { run: RUN, t: Math.round(performance.now() - t0), kind, data };
+  out.textContent += `${line.t}ms ${kind} ${typeof data === "string" ? data : JSON.stringify(data)}\n`;
+  fetch("/log", { method: "POST", body: JSON.stringify(line), keepalive: true }).catch(() => {});
+};
+const text = (a) => a.map((x) => (x instanceof Error ? `${x.name}: ${x.message}\n${x.stack || ""}` : typeof x === "string" ? x : (() => { try { return JSON.stringify(x); } catch { return String(x); } })())).join(" ");
+const logger = {
+  debug: (...a) => post("debug", text(a)), log: (...a) => post("log", text(a)), info: (...a) => post("info", text(a)),
+  warn: (...a) => post("warn", text(a)), error: (...a) => post("error", text(a)),
+};
+addEventListener("error", (e) => post("window.error", text([e.error || e.message])));
+addEventListener("unhandledrejection", (e) => post("unhandledrejection", text([e.reason])));
+try {
+  const env = { ua: navigator.userAgent, isolated: crossOriginIsolated, cores: navigator.hardwareConcurrency, deviceMemory: navigator.deviceMemory ?? null, gpu: !!navigator.gpu,
+    jspi: typeof WebAssembly.Suspending === "function", relaxedSimd: WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,15,1,13,0,65,0,253,15,65,0,253,15,253,128,2,11])) };
+  if (navigator.gpu) {
+    const ad = await navigator.gpu.requestAdapter();
+    if (ad) env.limits = { maxBufferSize: ad.limits.maxBufferSize, maxStorageBufferBindingSize: ad.limits.maxStorageBufferBindingSize, maxComputeWorkgroupStorageSize: ad.limits.maxComputeWorkgroupStorageSize, features: [...ad.features] };
+  }
+  post("env", env);
+  const model = q.get("model") || "QomputeAI-Google-Gemma-4-E2B-it-q4_k_m.gguf";
+  const w = new Wllama({ default: STOCK ? "/stock/esm/wasm/wllama.wasm" : "/src/wasm/wllama.wasm" }, { logger, suppressNativeLog: q.get("native") !== "1" });
+  w.setCompat(q.get("compat") === "0" ? null : { wasm: STOCK ? "/stock/compat/wllama.wasm" : "/compat/wasm/wllama.wasm" });
+  post("resources", w.getWorkerResources());
+  let last = -1;
+  const t1 = performance.now();
+  await w.loadModelFromUrl(new URL(`/models/${model}`, location.href).href, {
+    n_gpu_layers: Number(q.get("gpu") ?? 999), n_ctx: Number(q.get("ctx") || 4096),
+    progressCallback: ({ loaded, total }) => { const p = Math.floor((100 * loaded) / total / 10) * 10; if (p !== last) { last = p; post("progress", `${p}% of ${(total / 1e9).toFixed(2)} GB`); } },
+  });
+  post("loaded", { ms: Math.round(performance.now() - t1), ctx: w.getLoadedContextInfo() });
+  const t2 = performance.now();
+  let first = 0, n = 0, reply = "";
+  const stream = await w.createChatCompletion({ messages: [{ role: "user", content: q.get("prompt") || "In one sentence, what is the capital of France?" }],
+    stream: true, max_tokens: Number(q.get("n") || 64), temperature: 0, chat_template_kwargs: { enable_thinking: false } });
+  for await (const chunk of stream) {
+    const d = chunk.choices?.[0]?.delta || {};
+    const piece = (d.content || "") + (d.reasoning_content || "");
+    if (!piece) continue;
+    n++; if (n === 1) first = performance.now(); reply += piece;
+  }
+  const t3 = performance.now();
+  post("result", { reply, tokens: n, firstTokenMs: Math.round(first - t2), tokPerSec: n > 1 ? +((n - 1) / ((t3 - first) / 1000)).toFixed(2) : null });
+  post("done", "ok");
+} catch (e) {
+  post("fail", text([e]));
+}
+</script>
+</body>
+</html>
