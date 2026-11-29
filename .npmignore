@@ -31,3 +31,5 @@ a.out.wasm
 /vitest.setup.ts
 /AGENTS.md
 __screenshots__
+stock/
+examples/safari-probe/
