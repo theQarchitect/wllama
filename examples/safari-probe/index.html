@@ -8,7 +8,7 @@
 </head>
 <body>
 <h3>wllama probe</h3>
-<p>?lib=stock &amp;model=FILE.gguf &amp;gpu=999 &amp;ctx=4096 &amp;compat=auto|0 &amp;run=ID</p>
+<p>?lib=stock &amp;model=FILE.gguf &amp;mmproj=FILE.gguf &amp;gpu=999 &amp;ctx=4096 &amp;compat=auto|0 &amp;run=ID</p>
 <pre id="out"></pre>
 <script type="module">
 // Loads one GGUF from /models/, runs a short chat, and posts every step to /log (see server.mjs).
@@ -47,11 +47,14 @@ try {
   post("resources", w.getWorkerResources());
   let last = -1;
   const t1 = performance.now();
-  await w.loadModelFromUrl(new URL(`/models/${model}`, location.href).href, {
+  // mmproj=FILE: a vision projector loaded with the model (ModelSource.mmprojUrl)
+  const mm = q.get("mmproj");
+  const src = { url: new URL(`/models/${model}`, location.href).href, ...(mm ? { mmprojUrl: new URL(`/models/${mm}`, location.href).href } : {}) };
+  await w.loadModelFromUrl(src, {
     n_gpu_layers: Number(q.get("gpu") ?? 999), n_ctx: Number(q.get("ctx") || 4096),
     progressCallback: ({ loaded, total }) => { const p = Math.floor((100 * loaded) / total / 10) * 10; if (p !== last) { last = p; post("progress", `${p}% of ${(total / 1e9).toFixed(2)} GB`); } },
   });
-  post("loaded", { ms: Math.round(performance.now() - t1), ctx: w.getLoadedContextInfo() });
+  post("loaded", { ms: Math.round(performance.now() - t1), ctx: w.getLoadedContextInfo(), vision: !!w.getLoadedContextInfo()?.has_image_input });
   const t2 = performance.now();
   let first = 0, n = 0, reply = "";
   const stream = await w.createChatCompletion({ messages: [{ role: "user", content: q.get("prompt") || "In one sentence, what is the capital of France?" }],
