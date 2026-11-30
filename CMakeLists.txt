@@ -93,7 +93,11 @@ if (TARGET ggml-rpc)
     target_sources(ggml-rpc PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cpp/wllama-rpc-transport.cpp)
 endif()
 
-if (NOT WLLAMA_COMPAT)
+# WLLAMA_NO_RELAXED_SIMD: the main build (JSPI, no Asyncify) without relaxed SIMD, for browsers that have JSPI but not
+# relaxed SIMD (iOS and iPadOS Safari 27). The compat build would run there too, but Asyncify costs Safari about 1 GB of
+# extra page memory, which an iPhone can't spare (measured in Safari 27.3, see README-dev.md).
+option(WLLAMA_NO_RELAXED_SIMD "main build without relaxed SIMD" OFF)
+if (NOT WLLAMA_COMPAT AND NOT WLLAMA_NO_RELAXED_SIMD)
     # relaxed SIMD only for the hand-written ggml kernels; on the whole build, clang also emits relaxed madd/min/max, which give different results on x86 and ARM
     set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/llama.cpp/ggml/src/ggml-cpu/arch/wasm/quants.c
         TARGET_DIRECTORY ggml-cpu

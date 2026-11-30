@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>OPFS sync read memory test</title>
+<pre id="out">running…</pre>
+<script type="module">
+// Does reading a file with an OPFS sync access handle keep memory in the page? A worker writes ?mb=N MB to OPFS once,
+// then reads it all back in 1 MB pieces into a small buffer (?shared=1: a SharedArrayBuffer, as wllama's heap is).
+// Measure the page's footprint (footprint.sh) after "done".
+const q = new URLSearchParams(location.search);
+const src = `
+onmessage = async (e) => {
+  const { mb, shared } = e.data, MB = 1 << 20;
+  const root = await navigator.storage.getDirectory();
+  const fh = await root.getFileHandle("opfs-read-test.bin", { create: true });
+  let h = await fh.createSyncAccessHandle();
+  if (h.getSize() !== mb * MB) {
+    h.truncate(0);
+    const chunk = new Uint8Array(8 * MB).fill(7);
+    for (let o = 0; o < mb * MB; o += chunk.length) h.write(chunk, { at: o });
+    h.flush();
+  }
+  h.close();
+  h = await fh.createSyncAccessHandle({ mode: "read-only" });
+  const ring = new Uint8Array(shared ? new SharedArrayBuffer(64 * MB) : new ArrayBuffer(64 * MB));
+  let sum = 0;
+  for (let o = 0, i = 0; o < mb * MB; o += MB, i = (i + 1) % 64) { h.read(ring.subarray(i * MB, (i + 1) * MB), { at: o }); sum += ring[i * MB]; }
+  h.close();
+  postMessage({ done: true, sum });
+};`;
+const w = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+w.onmessage = (e) => { document.getElementById("out").textContent = "done " + JSON.stringify(e.data); fetch("/log", { method: "POST", body: JSON.stringify({ run: q.get("run"), kind: "done", data: e.data }) }); };
+w.postMessage({ mb: Number(q.get("mb") || 1536), shared: q.get("shared") === "1" });
+</script>

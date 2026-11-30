@@ -17,6 +17,8 @@ const q = new URLSearchParams(location.search);
 const STOCK = q.get("lib") === "stock";
 // forceCompat=1: hide JSPI, as wllama's own compat tests do, so this browser takes the compat build (what iOS does: no relaxed SIMD)
 if (q.get("forceCompat") === "1") delete WebAssembly.Suspending;
+// noRelaxed=1: report no wasm relaxed SIMD (as iOS Safari), keeping JSPI: wllama then picks compat.wasmJspi if set
+if (q.get("noRelaxed") === "1") { const v = WebAssembly.validate; WebAssembly.validate = (b) => (b.byteLength === 36 ? false : v(b)); }
 const { Wllama } = await import(STOCK ? "/stock/esm/index.js" : "/esm/index.js");
 const RUN = q.get("run") || String(Date.now());
 const out = document.getElementById("out");
@@ -43,7 +45,7 @@ try {
   post("env", env);
   const model = q.get("model") || "QomputeAI-Google-Gemma-4-E2B-it-q4_k_m.gguf";
   const w = new Wllama({ default: q.get("wasm") || (STOCK ? "/stock/esm/wasm/wllama.wasm" : "/src/wasm/wllama.wasm") }, { logger, suppressNativeLog: q.get("native") !== "1" });
-  w.setCompat(q.get("compat") === "0" ? null : { wasm: STOCK ? "/stock/compat/wllama.wasm" : "/compat/wasm/wllama.wasm" });
+  w.setCompat(q.get("compat") === "0" ? null : { wasm: STOCK ? "/stock/compat/wllama.wasm" : "/compat/wasm/wllama.wasm", ...(STOCK || q.get("jspi") === "0" ? {} : { wasmJspi: "/compat/wasm/wllama-jspi.wasm" }) });
   post("resources", w.getWorkerResources());
   let last = -1;
   const t1 = performance.now();
@@ -51,9 +53,10 @@ try {
   const mm = q.get("mmproj");
   const src = { url: new URL(`/models/${model}`, location.href).href, ...(mm ? { mmprojUrl: new URL(`/models/${mm}`, location.href).href } : {}) };
   await w.loadModelFromUrl(src, {
-    n_gpu_layers: Number(q.get("gpu") ?? 999), n_ctx: Number(q.get("ctx") || 4096), ...(q.get("mmgpu") === "0" ? { mmproj_offload: false } : {}), ...(q.get("fa") ? { flash_attn: q.get("fa") } : {}),
+    n_gpu_layers: Number(q.get("gpu") ?? 999), n_ctx: Number(q.get("ctx") || 4096), ...(q.get("mmgpu") === "0" ? { mmproj_offload: false } : {}), ...(q.get("fa") ? { flash_attn: q.get("fa") } : {}), ...(q.get("np") ? { n_parallel: Number(q.get("np")) } : {}), ...(q.get("loglevel") ? { log_level: Number(q.get("loglevel")) } : {}),
     progressCallback: ({ loaded, total }) => { const p = Math.floor((100 * loaded) / total / 10) * 10; if (p !== last) { last = p; post("progress", `${p}% of ${(total / 1e9).toFixed(2)} GB`); } },
   });
+  try { post("heap", await w.proxy.wllamaDebug()); } catch (e) { post("heap", String(e)); }
   post("loaded", { ms: Math.round(performance.now() - t1), ctx: w.getLoadedContextInfo(), vision: !!w.getLoadedContextInfo()?.has_image_input });
   const t2 = performance.now();
   let first = 0, n = 0, reply = "";

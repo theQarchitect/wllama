@@ -208,14 +208,11 @@ extern "C" const char *wllama_debug()
     return 0;
 #endif
   };
-  /*json res = json{
-      {"mem_total_MB", get_mem_total() / 1024 / 1024},
-      {"mem_free_MB", get_mem_free() / 1024 / 1024},
-      {"mem_used_MB", (get_mem_total() - get_mem_free()) / 1024 / 1024},
-  };
-  result = std::string(res.dump());
-  return result.c_str();*/
-  return nullptr;
+  // the wasm heap: its size (it never shrinks), and how much of it malloc holds now
+  static char buf[160];
+  const size_t total = get_mem_total(), free_b = get_mem_free();
+  snprintf(buf, sizeof(buf), "{\"mem_total_MB\":%zu,\"mem_free_MB\":%zu,\"mem_used_MB\":%zu}", total >> 20, free_b >> 20, (total - free_b) >> 20);
+  return buf;
 }
 
 int main()

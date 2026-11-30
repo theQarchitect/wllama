@@ -212,6 +212,8 @@ export interface TokenPiece {
 
 export interface WllamaCompat {
   wasm: string;
+  /** Optional: the main build without relaxed SIMD (WLLAMA_NO_RELAXED_SIMD), used instead of `wasm` where JSPI works but relaxed SIMD doesn't (iOS Safari) */
+  wasmJspi?: string;
   /** Optional, override the JS code embedded inside the wasm file */
   worker?: string | { code: string } | undefined;
 }
@@ -1936,6 +1938,12 @@ export class Wllama {
       wasmPath: absoluteUrl(this.pathConfig['default']),
       compat: false,
     };
+    // JSPI without relaxed SIMD (iOS Safari): the main build without relaxed SIMD, if the compat config has it. It runs
+    // without Asyncify, which costs Safari about 1 GB of page memory.
+    if (isSupportJSPI() && !isSupportRelaxedSIMD() && this.compat?.wasmJspi) {
+      workerResources.wasmPath = absoluteUrl(this.compat.wasmJspi);
+      return workerResources;
+    }
     // compat is very slow on Firefox: without JSPI, the main build runs too (on CPU only)
     if (isFirefox() ? !isSupportRelaxedSIMD() : needCompat()) {
       if (!this.compat) {

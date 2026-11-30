@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WGSL pipeline memory test</title>
+<pre id="out">running…</pre>
+<script type="module">
+// Does compiling WebGPU compute pipelines keep memory in the page? Builds ?n=N pipelines from distinct WGSL modules,
+// each with ?table=T u32 constants and ?fns=F helper functions (llama.cpp's quant shaders have tables and many helpers).
+const q = new URLSearchParams(location.search), n = Number(q.get("n") || 100), T = Number(q.get("table") || 1024), F = Number(q.get("fns") || 40);
+const ad = await navigator.gpu.requestAdapter(), dev = await ad.requestDevice();
+const keep = (window.__keep = []);
+const t0 = performance.now();
+for (let i = 0; i < n; i++) {
+  const table = `const tbl_${i} = array<u32, ${T}>(${Array.from({ length: T }, (_, k) => `${(k * 2654435761 + i) >>> 0}u`).join(",")});`;
+  const fns = Array.from({ length: F }, (_, k) => `fn f${k}(x: u32) -> u32 { var a = x * ${k + 3}u + ${i}u; for (var j = 0u; j < 4u; j++) { a = (a ^ (a >> 7u)) * 2246822519u + tbl_${i}[(a + j) % ${T}u]; } return a; }`).join("\n");
+  const code = `${table}\n@group(0) @binding(0) var<storage, read_write> o: array<u32>;\n${fns}\n@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3u) { var v = g.x; ${Array.from({ length: F }, (_, k) => `v = f${k}(v);`).join(" ")} o[g.x] = v; }`;
+  const mod = dev.createShaderModule({ code });
+  keep.push(await dev.createComputePipelineAsync({ layout: "auto", compute: { module: mod, entryPoint: "main" } }));
+  if (i % 10 === 9) fetch("/log", { method: "POST", body: JSON.stringify({ run: q.get("run"), kind: "progress", data: { i: i + 1, ms: Math.round(performance.now() - t0) } }) });
+}
+const r = { n, table: T, fns: F, ms: Math.round(performance.now() - t0) };
+document.getElementById("out").textContent = "done " + JSON.stringify(r);
+fetch("/log", { method: "POST", body: JSON.stringify({ run: q.get("run"), kind: "done", data: r }) });
+</script>

@@ -1,7 +1,7 @@
 #!/bin/bash
 # build_wasm_native.sh: the same build as build_wasm.sh (docker), with a local emsdk instead of the docker image.
 #   EMSDK_DIR=~/emsdk-4.0.20 scripts/build_wasm_native.sh          main + compat
-#   SKIP_COMPAT=1 / SKIP_MAIN=1                                    one of them
+#   SKIP_COMPAT=1 / SKIP_MAIN=1 / SKIP_JSPI=1                      skip one of them
 # The compat build needs wasm-opt with scripts/binaryen-asyncify-try.patch (see "Asyncify with wasm exceptions" in
 # README-dev.md). Put it at WASM_OPT_PATCHED; it is used for the compat build only.
 set -e
@@ -31,4 +31,11 @@ if [ -z "$SKIP_COMPAT" ]; then
   emmake make wllama -j"$JOBS"
   cd "$ROOT" && mkdir -p compat/wasm && node scripts/pack_wasm.js build-compat/wllama.wasm compat/wasm/wllama.wasm
 fi
-ls -lh src/wasm/wllama.wasm compat/wasm/wllama.wasm 2>/dev/null
+if [ -z "$SKIP_JSPI" ]; then
+  # JSPI, no relaxed SIMD (iOS Safari); shipped in the compat package as wasm/wllama-jspi.wasm
+  mkdir -p build-jspi && cd build-jspi
+  emcmake cmake .. -DEMSCRIPTEN_SYSTEM_PROCESSOR=wasm -DWLLAMA_NO_RELAXED_SIMD=ON -DLLAMA_WASM_MEM64=OFF -DGGML_RPC=ON -DGGML_WEBGPU=ON -DGGML_WEBGPU_JSPI=ON -DEMDAWNWEBGPU_DIR="$EMDAWNWEBGPU_DIR" -DWLLAMA_TEST_BACKEND=OFF
+  emmake make wllama -j"$JOBS"
+  cd "$ROOT" && node scripts/pack_wasm.js build-jspi/wllama.wasm compat/wasm/wllama-jspi.wasm
+fi
+ls -lh src/wasm/wllama.wasm compat/wasm/wllama.wasm compat/wasm/wllama-jspi.wasm 2>/dev/null
